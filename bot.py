@@ -18,9 +18,12 @@ from commands import (upimec,
                       proxmox_available) # For debugging purpouses (.debug)
 from proxmox import collect_and_store_vm_stats
     
+
+    
 load_dotenv()
 
 DISCORD_TOKEN = getenv("DISCORD_TOKEN") or ""
+N8N = getenv("N8N_URL") or ""
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -73,8 +76,26 @@ async def on_message(message):
 
     if message.content == "!uptime": await upimec(message.channel.send)
     elif message.content.startswith("!proxmox") or message.content.startswith("!pm"): await proxmoxc(message.channel.send, message.content.removeprefix("!proxmox").removeprefix("!pm"))
-    elif message.content == "!help": await helpc(message.channel.send)    
+    elif message.content == "!help": await helpc(message.channel.send)  
     
+    if message.content.startswith("."):
+        payload = {
+            "message_id": str(message.id),
+            "message": message.content,
+            "created_at": message.created_at.isoformat(),
+
+            "user_id": str(message.author.id),
+            "username": message.author.name,
+
+            "channel_id": str(message.channel.id),
+            "channel_name": getattr(message.channel, "name", None),
+
+            "server_id": str(message.guild.id) if message.guild else None,
+            "server_name": message.guild.name if message.guild else None
+    }
+
+        requests.get(N8N, payload)
+            
     if message.content == ".debug":
         msg = ""
         msg += f"{proxmox_available=}\n"
