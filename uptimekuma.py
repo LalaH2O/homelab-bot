@@ -4,7 +4,6 @@ from dotenv import load_dotenv
 from os import getenv
 import discord
 from embeds import uptimekuma_embeds
-from webhook import print
 
 load_dotenv()
 

@@ -1,6 +1,5 @@
 from rich import print
 import embeds
-from webhook import print, tdebug, debug
 import rich
 from discord.ext import commands
 

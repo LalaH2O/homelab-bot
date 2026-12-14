@@ -18,8 +18,12 @@ from os import getenv
 import requests
 from embeds import proxmox_embeds
 import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
 import urllib3
-from webhook import print
+from rich import print
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -91,6 +95,87 @@ class Proxmox:
 
 
 pm = Proxmox()
+VM_STATS_DB = Path(__file__).with_name("vm_stats.sqlite3")
+
+
+def collect_and_store_vm_stats():
+    sampled_at = datetime.now(timezone.utc).isoformat()
+    nodes_response = pm.request("/api2/json/nodes")
+    if nodes_response is False:
+        raise RuntimeError("Could not retrieve Proxmox nodes")
+
+    rows = []
+    for node in nodes_response.json()["data"]:
+        node_name = node["node"]
+        vms_response = pm.request(f"/api2/json/nodes/{node_name}/qemu")
+        if vms_response is False:
+            print(f"[yellow]Could not retrieve VMs for node {node_name}; continuing to next node")
+            continue
+
+        for vm in vms_response.json()["data"]:
+            vmid = int(vm["vmid"])
+            status = vm["status"]
+            metrics = {}
+
+            if status == "running":
+                stats_response = pm.request(
+                    f"/api2/json/nodes/{node_name}/qemu/{vmid}/status/current"
+                )
+                if stats_response is False:
+                    print(f"[yellow]Could not retrieve stats for VM {vmid} on {node_name}")
+                else:
+                    metrics = stats_response.json()["data"]
+
+            cpu = metrics.get("cpu")
+            rows.append((
+                sampled_at,
+                node_name,
+                vmid,
+                vm.get("name") or f"VM {vmid}",
+                status,
+                float(cpu) * 100 if cpu is not None else None,
+                metrics.get("cpus"),
+                metrics.get("mem"),
+                metrics.get("maxmem"),
+                metrics.get("disk"),
+                metrics.get("maxdisk"),
+                metrics.get("diskread"),
+                metrics.get("diskwrite"),
+                metrics.get("netin"),
+                metrics.get("netout"),
+                metrics.get("uptime"),
+            ))
+
+    with closing(sqlite3.connect(VM_STATS_DB)) as connection, connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS vm_stats (
+                id INTEGER PRIMARY KEY,
+                sampled_at TEXT NOT NULL,
+                node TEXT NOT NULL,
+                vmid INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                cpu_percent REAL,
+                cpu_count INTEGER,
+                memory_bytes INTEGER,
+                memory_max_bytes INTEGER,
+                disk_bytes INTEGER,
+                disk_max_bytes INTEGER,
+                disk_read_bytes INTEGER,
+                disk_write_bytes INTEGER,
+                network_in_bytes INTEGER,
+                network_out_bytes INTEGER,
+                uptime_seconds INTEGER
+            )
+        """)
+        connection.executemany("""
+            INSERT INTO vm_stats (
+                sampled_at, node, vmid, name, status, cpu_percent, cpu_count,
+                memory_bytes, memory_max_bytes, disk_bytes, disk_max_bytes,
+                disk_read_bytes, disk_write_bytes, network_in_bytes,
+                network_out_bytes, uptime_seconds
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, rows)
 
 ####################
 # Sub Sub commands #

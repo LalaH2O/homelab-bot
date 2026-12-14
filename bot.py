@@ -1,19 +1,22 @@
+import asyncio
 import discord
 import requests
+import sqlite3
 from rich import print
 from dotenv import load_dotenv
 from os import getenv
 import embeds
-from webhook import print, tdebug, debug
 import rich
-from discord.ext import commands
+from rich import print
+from discord.ext import commands, tasks
 
 from commands import (upimec, 
                       create_monitorc, 
                       proxmoxc, 
                       helpc, 
-                      uptimekuma_available, 
-                      proxmox_available)
+                      uptimekuma_available, # For debugging purpouses (.debug)
+                      proxmox_available) # For debugging purpouses (.debug)
+from proxmox import collect_and_store_vm_stats
     
 load_dotenv()
 
@@ -27,6 +30,17 @@ Bot to controll my homelab
 '''
 
 bot = commands.Bot(command_prefix='/', description=description, intents=intents)
+
+@tasks.loop(seconds=5)
+async def periodic_task():
+    try:
+        await asyncio.to_thread(collect_and_store_vm_stats)
+    except (RuntimeError, sqlite3.Error, ValueError, KeyError) as error:
+        print(f"[red]VM stats collection failed: {error}")
+
+@periodic_task.before_loop
+async def before_periodic_task():
+    await bot.wait_until_ready()
     
 @bot.event
 async def on_ready():
@@ -35,6 +49,8 @@ async def on_ready():
 
     print(f'[green]Logged in as {bot.user} (ID: {bot.user.id})')
     await bot.tree.sync()
+    if not periodic_task.is_running():
+        periodic_task.start()
     
 @bot.tree.command(name="uptime")
 async def uptime(interaction: discord.Interaction): await upimec(interaction.response.send_message)
@@ -64,11 +80,6 @@ async def on_message(message):
         msg += f"{proxmox_available=}\n"
         msg += f"{uptimekuma_available=}\n"
         msg += f"{message=}\n"
-        msg += f"{debug=}\n"
         await message.channel.send(msg)
-        
-    elif message.content == ".debug toggle":
-        tdebug()
-        await message.channel.send(f"Toggled debug to {debug}")
 
 if __name__ == '__main__': bot.run(DISCORD_TOKEN)
